@@ -1,0 +1,19 @@
+{
+  "name": "Cáncer de mama · Colombia",
+  "dataColors": ["#257de0", "#f47230", "#00b894", "#f2a600", "#6a4ce2", "#008a17", "#ee7fac", "#ec4647"],
+  "background": "#ffffff",
+  "foreground": "#1f2933",
+  "tableAccent": "#c2255c",
+  "good": "#0aac23",
+  "neutral": "#fbb315",
+  "bad": "#dc3c3d",
+  "minimum": "#fce4ec",
+  "center": "#e0709a",
+  "maximum": "#7d1244",
+  "textClasses": {
+    "label": { "fontFace": "Segoe UI", "fontSize": 10, "color": "#52606d" },
+    "callout": { "fontFace": "Segoe UI Semibold", "fontSize": 28, "color": "#1f2933" },
+    "title": { "fontFace": "Segoe UI Semibold", "fontSize": 12, "color": "#1f2933" },
+    "header": { "fontFace": "Segoe UI Semibold", "fontSize": 11, "color": "#1f2933" }
+  }
+}

@@ -1,0 +1,186 @@
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Medidas del modelo · Mortalidad por cáncer en Colombia (INC, 1997–2019)
+//
+// Cómo cargarlas: en Power BI Desktop abre la vista de consultas DAX (icono de la izquierda),
+// pega TODO este archivo y pulsa «Actualizar modelo con cambios». Después pulsa «Ejecutar»:
+// la consulta del final devuelve una fila de control con los valores que deben salir.
+//
+// Convenciones
+//   · El archivo no trae población, así que no se puede calcular una tasa nacional ponderada.
+//     Para resumir varios territorios se usa la MEDIANA de sus tasas, no el promedio.
+//   · «Año inicial» y «Año final» son el primero y el último año del rango elegido en el
+//     segmentador de años. Sin selección: 1997 y 2019.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+DEFINE
+
+    // ── Tasas ───────────────────────────────────────────────────────────────────────────────
+
+    /// Tasa cruda de mortalidad por 100.000 personas-año. Con un territorio, un tipo de cáncer y un año devuelve el valor publicado por el INC; con varios, su promedio simple.
+    MEASURE Tasas[Tasa cruda] = AVERAGE ( Tasas[Tasa] )
+
+    /// Mediana de la tasa entre los territorios visibles. Con un solo territorio coincide con su tasa.
+    MEASURE Tasas[Tasa mediana] =
+        MEDIANX (
+            VALUES ( Departamentos[ClaveTerritorio] ),
+            CALCULATE ( AVERAGE ( Tasas[Tasa] ) )
+        )
+
+    /// Último año del rango seleccionado.
+    MEASURE Tasas[Año final] = MAX ( Tasas[Año] )
+
+    /// Primer año del rango seleccionado.
+    MEASURE Tasas[Año inicial] = MIN ( Tasas[Año] )
+
+    /// Tasa mediana en el último año del rango.
+    MEASURE Tasas[Tasa año final] =
+        VAR _anio = [Año final]
+        RETURN
+            CALCULATE ( [Tasa mediana], Tasas[Año] = _anio )
+
+    /// Tasa mediana en el primer año del rango.
+    MEASURE Tasas[Tasa año inicial] =
+        VAR _anio = [Año inicial]
+        RETURN
+            CALCULATE ( [Tasa mediana], Tasas[Año] = _anio )
+
+    /// Diferencia entre la tasa del último y la del primer año del rango, en muertes por 100.000.
+    MEASURE Tasas[Cambio absoluto] = [Tasa año final] - [Tasa año inicial]
+
+    /// Cambio relativo entre el primer y el último año del rango.
+    MEASURE Tasas[Cambio %] = DIVIDE ( [Cambio absoluto], [Tasa año inicial] )
+
+    // ── Comparación entre territorios (siempre en el último año del rango) ──────────────────
+
+    /// Tasa más alta entre los territorios visibles.
+    MEASURE Tasas[Tasa máxima] =
+        VAR _anio = [Año final]
+        RETURN
+            MAXX (
+                VALUES ( Departamentos[ClaveTerritorio] ),
+                CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+            )
+
+    /// Tasa más baja entre los territorios visibles.
+    MEASURE Tasas[Tasa mínima] =
+        VAR _anio = [Año final]
+        RETURN
+            MINX (
+                VALUES ( Departamentos[ClaveTerritorio] ),
+                CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+            )
+
+    /// Nombre del territorio con la tasa más alta (si hay empate, los lista).
+    MEASURE Tasas[Territorio con mayor tasa] =
+        VAR _anio = [Año final]
+        VAR _tabla =
+            ADDCOLUMNS (
+                VALUES ( Departamentos[Departamento] ),
+                "@tasa", CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+            )
+        VAR _primero = TOPN ( 1, FILTER ( _tabla, NOT ISBLANK ( [@tasa] ) ), [@tasa], DESC )
+        RETURN
+            CONCATENATEX ( _primero, Departamentos[Departamento], ", " )
+
+    /// Brecha territorial: diferencia entre el percentil 90 y el percentil 10 de las tasas. Resume la desigualdad sin depender de los dos extremos.
+    MEASURE Tasas[Brecha P90-P10] =
+        VAR _anio = [Año final]
+        VAR _tabla =
+            FILTER (
+                ADDCOLUMNS (
+                    VALUES ( Departamentos[ClaveTerritorio] ),
+                    "@tasa", CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+                ),
+                NOT ISBLANK ( [@tasa] )
+            )
+        RETURN
+            IF (
+                COUNTROWS ( _tabla ) >= 5,
+                PERCENTILEX.INC ( _tabla, [@tasa], 0.9 ) - PERCENTILEX.INC ( _tabla, [@tasa], 0.1 )
+            )
+
+    /// Puesto del territorio según su tasa en el último año (1 = la más alta).
+    MEASURE Tasas[Puesto] =
+        IF (
+            HASONEVALUE ( Departamentos[Departamento] ),
+            RANKX ( ALLSELECTED ( Departamentos ), [Tasa año final], , DESC, DENSE )
+        )
+
+    // ── Textos dinámicos ────────────────────────────────────────────────────────────────────
+
+    /// Título de la página según el tipo de cáncer y el rango de años elegidos.
+    MEASURE Tasas[Título] =
+        "Mortalidad por cáncer en Colombia · "
+            & SELECTEDVALUE ( TiposCancer[Tipo de cáncer], "varios tipos" )
+            & " · " & [Año inicial] & "–" & [Año final]
+
+    /// De cuándo es cada eslabón: la fuente, la copia del servidor y el modelo.
+    MEASURE Tasas[Nota de trazabilidad] =
+        "Fuente: INC en datos.gov.co, versión del "
+            & FORMAT ( MAX ( Trazabilidad[FuenteActualizada] ), "dd/MM/yyyy" )
+            & " · Servidor verificado el "
+            & FORMAT ( MAX ( Trazabilidad[ServidorVerificado] ), "dd/MM/yyyy HH:mm" )
+            & " · Modelo actualizado el "
+            & FORMAT ( MAX ( Trazabilidad[ModeloActualizado] ), "dd/MM/yyyy HH:mm" )
+            & " (hora de Colombia)"
+
+    // ── Control de calidad de la carga ──────────────────────────────────────────────────────
+
+    /// Filas cargadas en la tabla de hechos.
+    MEASURE Tasas[QA Filas cargadas] = COUNTROWS ( ALL ( Tasas ) )
+
+    /// Filas que el servidor calculó que debían quedar después del ETL (viene de metadatos.json).
+    MEASURE Tasas[QA Filas esperadas] = MAX ( Trazabilidad[FilasEsperadas] )
+
+    /// Territorios en el modelo (deben ser 33).
+    MEASURE Tasas[QA Territorios] = COUNTROWS ( ALL ( Departamentos ) )
+
+    /// Tipos de cáncer en el modelo (deben ser 55).
+    MEASURE Tasas[QA Tipos de cáncer] = COUNTROWS ( ALL ( TiposCancer ) )
+
+    /// Años en el modelo (deben ser 23).
+    MEASURE Tasas[QA Años] = COUNTROWS ( ALL ( Tasas[Año] ) )
+
+    /// Celdas que la fuente dejó vacías (deben ser 13, todas de 2019).
+    MEASURE Tasas[QA Celdas sin dato] =
+        [QA Territorios] * [QA Tipos de cáncer] * [QA Años] - [QA Filas cargadas]
+
+    /// Territorios o tipos de cáncer que no encontraron pareja en las tablas de referencia (debe ser 0).
+    MEASURE Tasas[QA Sin clasificar] =
+        COUNTROWS ( FILTER ( ALL ( Departamentos ), Departamentos[Región] = "Sin clasificar" ) )
+            + COUNTROWS ( FILTER ( ALL ( TiposCancer ), TiposCancer[Grupo CIE-10] = "Sin clasificar" ) )
+            + 0
+
+    /// Veredicto de la carga en una frase.
+    MEASURE Tasas[QA Estado de la carga] =
+        IF (
+            [QA Filas cargadas] = [QA Filas esperadas] && [QA Sin clasificar] = 0,
+            "Carga completa: " & FORMAT ( [QA Filas cargadas], "#,0" )
+                & " filas, las mismas que calculó el servidor",
+            "Revisar: hay " & FORMAT ( [QA Filas cargadas], "#,0" ) & " filas cargadas, "
+                & FORMAT ( [QA Filas esperadas], "#,0" ) & " esperadas y "
+                & [QA Sin clasificar] & " elementos sin clasificar"
+        )
+
+// ── Fila de control ─────────────────────────────────────────────────────────────────────────
+// Con el archivo de enero de 2024 debe devolver:
+//   41732 · 41732 · 33 · 55 · 23 · 13 · 0 · 11,8 · 4,3 · 7,5 · 1,744 · 19,6 · Risaralda · 12,98
+EVALUATE
+    CALCULATETABLE (
+        ROW (
+            "Filas cargadas", [QA Filas cargadas],
+            "Filas esperadas", [QA Filas esperadas],
+            "Territorios", [QA Territorios],
+            "Tipos de cáncer", [QA Tipos de cáncer],
+            "Años", [QA Años],
+            "Celdas sin dato", [QA Celdas sin dato],
+            "Sin clasificar", [QA Sin clasificar],
+            "Mama: mediana 2019", [Tasa año final],
+            "Mama: mediana 1997", [Tasa año inicial],
+            "Mama: cambio absoluto", [Cambio absoluto],
+            "Mama: cambio %", [Cambio %],
+            "Mama: tasa máxima 2019", [Tasa máxima],
+            "Mama: territorio con mayor tasa", [Territorio con mayor tasa],
+            "Mama: brecha P90-P10", [Brecha P90-P10]
+        ),
+        TiposCancer[Tipo de cáncer] = "Mama"
+    )
