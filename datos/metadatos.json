@@ -1,0 +1,40 @@
+{
+  "conjunto": {
+    "nombre": "Tasa de mortalidad por tipo de cáncer",
+    "entidad": "E.S.E. Instituto Nacional de Cancerología, Bogotá D.C.",
+    "licencia": "Creative Commons Attribution | Share Alike 4.0 International",
+    "frecuencia_declarada": "Anual",
+    "cobertura": "Departamental",
+    "datos_actualizados": "2024-01-25T15:12:37Z",
+    "ficha_modificada": "2026-05-18T16:40:27Z",
+    "id": "64it-izw2",
+    "url": "https://www.datos.gov.co/d/64it-izw2",
+    "descarga": "https://www.datos.gov.co/api/views/64it-izw2/rows.csv?accessType=DOWNLOAD"
+  },
+  "archivo": {
+    "ruta": "datos/tasa_mortalidad_cancer_inc.csv",
+    "formato": "CSV, separado por comas, punto decimal",
+    "bytes": 198875,
+    "sha256": "8c16aae999ba62360084490d8a40fd65d7b2d7886967a4aacf7f711da802373c",
+    "codificacion": "UTF-8",
+    "fin_de_linea": "LF",
+    "filas": 1819,
+    "columnas": 25,
+    "anio_inicial": 1997,
+    "anio_final": 2019,
+    "columnas_de_anio": 23,
+    "filas_que_son_titulos": 4,
+    "combinaciones_validas": 1815,
+    "tipos_de_cancer": 55,
+    "territorios": 33,
+    "nombres_de_territorio_distintos": 34,
+    "celdas_sin_dato": 13,
+    "filas_esperadas_tras_etl": 41732
+  },
+  "sincronizacion": {
+    "ultima_verificacion": "2026-11-28T15:27:37Z",
+    "ultimo_cambio_detectado": "2026-11-28T15:27:37Z",
+    "resultado": "archivo actualizado",
+    "frecuencia": "cada 6 horas (GitHub Actions)"
+  }
+}
