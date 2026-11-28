@@ -46,8 +46,9 @@ El flujo también se puede lanzar a mano desde la pestaña **Actions**.
 | `.github/workflows/actualizar-datos.yml` | Tarea programada |
 | `powerbi/consultas/` | Consultas de Power Query (M), una por archivo |
 | `powerbi/medidas.dax` | Medidas DAX y consulta de control |
-| `powerbi/tema_cancer_mama.json` | Tema de colores del informe |
-| `mapa/` | Mapa de departamentos para el objeto visual de mapa de formas |
+| `powerbi/modelo.tmdl` | Todo el modelo en un solo script para la vista TMDL: consultas, tablas, relaciones y medidas |
+| `powerbi/tema_cancer_mama.json` | Tema de colores opcional para el informe |
+| `mapa/` | Mapa de departamentos (TopoJSON y GeoJSON), listo por si se agrega un mapa de formas |
 
 ## El modelo en Power BI
 
@@ -68,7 +69,15 @@ El resultado es un modelo en estrella:
 | `TiposCancer` | Dimensión: nombre corregido y bloque de la CIE-10 | 55 |
 | `Trazabilidad` | Ficha de sincronización leída de `metadatos.json` | 1 |
 
-El tablero incluye una comprobación propia: compara las filas que cargó con las que el script del servidor calculó de forma independiente.
+El modelo incluye medidas de control (carpeta «Control de calidad») que comparan las filas cargadas con las que el script del servidor calculó de forma independiente.
+
+Todo el modelo se arma de una vez pegando `powerbi/modelo.tmdl` en la vista TMDL de Power BI Desktop y pulsando **Aplicar**; después se actualizan los datos con acceso anónimo al servidor.
+
+El informe tiene una página con tres gráficos y un filtro por tipo de cáncer (abre en mama):
+
+- **Líneas:** tendencia de la tasa mediana por región, 1997–2019.
+- **Barras:** los 33 territorios ordenados por la tasa del último año.
+- **Dispersión:** tasa de 1997 frente a la de 2019 en cada departamento, con color por región.
 
 ## Limitaciones de los datos
 

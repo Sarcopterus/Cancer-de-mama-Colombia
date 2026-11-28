@@ -1,0 +1,592 @@
+createOrReplace
+
+	expression UrlServidor = "https://sarcopterus.github.io/Cancer-de-mama-Colombia" meta [IsParameterQuery = true, Type = "Text", IsParameterQueryRequired = true]
+
+	expression Base =
+			let
+			    // ── EXTRACCIÓN ───────────────────────────────────────────────────────────────────────────
+			    // El archivo está en nuestro servidor web. La dirección del servidor va en el parámetro
+			    // UrlServidor y la ruta del archivo en RelativePath: así el servicio de Power BI reconoce
+			    // el origen y permite programar la actualización.
+			    Origen = Csv.Document(
+			        Web.Contents(UrlServidor, [RelativePath = "datos/tasa_mortalidad_cancer_inc.csv"]),
+			        [Delimiter = ",", Encoding = 65001, QuoteStyle = QuoteStyle.Csv]
+			    ),
+			    Encabezados = Table.PromoteHeaders(Origen, [PromoteAllScalars = true]),
+			    // Las dos primeras columnas se renombran por posición y no por nombre: los títulos traen
+			    // tildes y podrían cambiar de grafía; su posición no.
+			    Columnas = Table.ColumnNames(Encabezados),
+			    Renombradas = Table.RenameColumns(
+			        Encabezados,
+			        {{Columnas{0}, "TipoFuente"}, {Columnas{1}, "TerritorioFuente"}}
+			    ),
+			    // ── LIMPIEZA ─────────────────────────────────────────────────────────────────────────────
+			    // 1. Texto: sin caracteres de control, sin espacios al borde y sin espacios dobles.
+			    fxLimpiar = (t as nullable text) as text =>
+			        Text.Combine(List.Select(Text.Split(Text.Trim(Text.Clean(t ?? "")), " "), each _ <> ""), " "),
+			    TextoLimpio = Table.TransformColumns(
+			        Renombradas,
+			        {{"TipoFuente", fxLimpiar, type text}, {"TerritorioFuente", fxLimpiar, type text}}
+			    ),
+			    // 2. Filas que no son datos: el archivo trae 4 títulos de gráfico incrustados (en Hígado,
+			    //    Leucemias no específicas, Pene y Placenta) con ceros en todos los años.
+			    SinTitulos = Table.SelectRows(
+			        TextoLimpio,
+			        each [TerritorioFuente] <> ""
+			            and Text.Length([TerritorioFuente]) <= 60
+			            and not Text.StartsWith([TerritorioFuente], "Tasa de mortalidad", Comparer.OrdinalIgnoreCase)
+			    ),
+			    // 3. Claves normalizadas: minúsculas, sin tildes y solo letras. Con esto
+			    //    "Archipiélago de San Andrés, Providencia" y "Archipiélago de San Andrés. Providencia"
+			    //    (el archivo usa las dos) quedan como un único territorio.
+			    fxClave = (t as text) as text =>
+			        let
+			            Minusculas = Text.Lower(t),
+			            SinTildes = List.Accumulate(
+			                {{"á", "a"}, {"é", "e"}, {"í", "i"}, {"ó", "o"}, {"ú", "u"}, {"ü", "u"}, {"ñ", "n"}},
+			                Minusculas,
+			                (estado, par) => Text.Replace(estado, par{0}, par{1})
+			            )
+			        in
+			            Text.Select(SinTildes, {"a".."z"}),
+			    fxClaveTerritorio = (t as text) as text =>
+			        let
+			            k = fxClave(t)
+			        in
+			            if Text.Contains(k, "sanandres") then "sanandres"
+			            else if Text.StartsWith(k, "bogota") then "bogota"
+			            else if Text.Contains(k, "guajira") then "guajira"
+			            else k,
+			    ConClaveTerritorio = Table.AddColumn(
+			        SinTitulos, "ClaveTerritorio", each fxClaveTerritorio([TerritorioFuente]), type text
+			    ),
+			    ConClaves = Table.AddColumn(ConClaveTerritorio, "ClaveTipo", each fxClave([TipoFuente]), type text)
+			in
+			    ConClaves
+
+	table Departamentos
+
+		column ClaveTerritorio
+			dataType: string
+			isHidden
+			summarizeBy: none
+			sourceColumn: ClaveTerritorio
+
+		column CodigoDANE
+			dataType: string
+			summarizeBy: none
+			sourceColumn: CodigoDANE
+
+		column Departamento
+			dataType: string
+			summarizeBy: none
+			sourceColumn: Departamento
+
+		column Región
+			dataType: string
+			summarizeBy: none
+			sourceColumn: Región
+
+		column NombreFuente
+			dataType: string
+			summarizeBy: none
+			sourceColumn: NombreFuente
+
+		partition Departamentos = m
+			mode: import
+			source =
+					let
+					    // Tabla de referencia: código DANE (DIVIPOLA), nombre para mostrar y región natural
+					    // predominante de cada territorio.
+					    Referencia = #table(
+					        type table [ClaveTerritorio = text, CodigoDANE = text, Departamento = text, Región = text],
+					        {
+					            {"amazonas", "91", "Amazonas", "Amazonía"},
+					            {"antioquia", "05", "Antioquia", "Andina"},
+					            {"arauca", "81", "Arauca", "Orinoquía"},
+					            {"sanandres", "88", "San Andrés y Providencia", "Caribe e Insular"},
+					            {"atlantico", "08", "Atlántico", "Caribe e Insular"},
+					            {"bogota", "11", "Bogotá, D.C.", "Andina"},
+					            {"bolivar", "13", "Bolívar", "Caribe e Insular"},
+					            {"boyaca", "15", "Boyacá", "Andina"},
+					            {"caldas", "17", "Caldas", "Andina"},
+					            {"caqueta", "18", "Caquetá", "Amazonía"},
+					            {"casanare", "85", "Casanare", "Orinoquía"},
+					            {"cauca", "19", "Cauca", "Pacífica"},
+					            {"cesar", "20", "Cesar", "Caribe e Insular"},
+					            {"choco", "27", "Chocó", "Pacífica"},
+					            {"cordoba", "23", "Córdoba", "Caribe e Insular"},
+					            {"cundinamarca", "25", "Cundinamarca", "Andina"},
+					            {"guainia", "94", "Guainía", "Amazonía"},
+					            {"guaviare", "95", "Guaviare", "Amazonía"},
+					            {"huila", "41", "Huila", "Andina"},
+					            {"guajira", "44", "La Guajira", "Caribe e Insular"},
+					            {"magdalena", "47", "Magdalena", "Caribe e Insular"},
+					            {"meta", "50", "Meta", "Orinoquía"},
+					            {"narino", "52", "Nariño", "Pacífica"},
+					            {"nortedesantander", "54", "Norte de Santander", "Andina"},
+					            {"putumayo", "86", "Putumayo", "Amazonía"},
+					            {"quindio", "63", "Quindío", "Andina"},
+					            {"risaralda", "66", "Risaralda", "Andina"},
+					            {"santander", "68", "Santander", "Andina"},
+					            {"sucre", "70", "Sucre", "Caribe e Insular"},
+					            {"tolima", "73", "Tolima", "Andina"},
+					            {"valledelcauca", "76", "Valle del Cauca", "Pacífica"},
+					            {"vaupes", "97", "Vaupés", "Amazonía"},
+					            {"vichada", "99", "Vichada", "Orinoquía"}
+					        }
+					    ),
+					    // La dimensión se arma con los territorios que realmente vienen en el archivo...
+					    Presentes = Table.Group(
+					        Base, {"ClaveTerritorio"}, {{"NombreFuente", each List.Min([TerritorioFuente]), type text}}
+					    ),
+					    // ...y se completa con la referencia. Si la fuente trajera un territorio nuevo, no se pierde:
+					    // aparece con su nombre original y la región "Sin clasificar".
+					    Cruce = Table.NestedJoin(
+					        Presentes, {"ClaveTerritorio"}, Referencia, {"ClaveTerritorio"}, "Ref", JoinKind.LeftOuter
+					    ),
+					    Expandida = Table.ExpandTableColumn(Cruce, "Ref", {"CodigoDANE", "Departamento", "Región"}),
+					    Resultado = Table.FromRecords(
+					        Table.TransformRows(
+					            Expandida,
+					            (r) => [
+					                ClaveTerritorio = r[ClaveTerritorio],
+					                CodigoDANE = r[CodigoDANE] ?? "00",
+					                Departamento = r[Departamento] ?? r[NombreFuente],
+					                Región = r[Región] ?? "Sin clasificar",
+					                NombreFuente = r[NombreFuente]
+					            ]
+					        ),
+					        type table [ClaveTerritorio = text, CodigoDANE = text, Departamento = text, Región = text, NombreFuente = text]
+					    ),
+					    Ordenada = Table.Sort(Resultado, {{"CodigoDANE", Order.Ascending}})
+					in
+					    Ordenada
+
+	table TiposCancer
+
+		column ClaveTipo
+			dataType: string
+			isHidden
+			summarizeBy: none
+			sourceColumn: ClaveTipo
+
+		column 'Tipo de cáncer'
+			dataType: string
+			summarizeBy: none
+			sourceColumn: Tipo de cáncer
+
+		column 'Grupo CIE-10'
+			dataType: string
+			summarizeBy: none
+			sourceColumn: Grupo CIE-10
+
+		column NombreFuente
+			dataType: string
+			summarizeBy: none
+			sourceColumn: NombreFuente
+
+		partition TiposCancer = m
+			mode: import
+			source =
+					let
+					    // Tabla de referencia: nombre con la ortografía corregida (la fuente trae "Póstata", "Riñon",
+					    // "Amigdala"...) y bloque del capítulo II de la CIE-10 al que pertenece cada localización.
+					    Referencia = #table(
+					        type table [ClaveTipo = text, #"Tipo de cáncer" = text, #"Grupo CIE-10" = text],
+					        {
+					            {"labio", "Labio", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"lengua", "Lengua", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"cavidadoral", "Cavidad oral", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"glandulassalivares", "Glándulas salivales", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"amigdala", "Amígdala", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"orofaringe", "Orofaringe", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"nasofaringe", "Nasofaringe", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"hipofaringe", "Hipofaringe", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"faringenoespecifica", "Faringe no especificada", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"esofago", "Esófago", "C15–C26 · Órganos digestivos"},
+					            {"estomago", "Estómago", "C15–C26 · Órganos digestivos"},
+					            {"intestinodelgado", "Intestino delgado", "C15–C26 · Órganos digestivos"},
+					            {"colon", "Colon", "C15–C26 · Órganos digestivos"},
+					            {"recto", "Recto", "C15–C26 · Órganos digestivos"},
+					            {"ano", "Ano", "C15–C26 · Órganos digestivos"},
+					            {"higado", "Hígado", "C15–C26 · Órganos digestivos"},
+					            {"vesiculabiliaryotraspartesdelasviasbiliares", "Vesícula biliar y otras partes de las vías biliares", "C15–C26 · Órganos digestivos"},
+					            {"pancreas", "Páncreas", "C15–C26 · Órganos digestivos"},
+					            {"cavidadnasaloidomedioysenosparanasales", "Cavidad nasal, oído medio y senos paranasales", "C30–C39 · Órganos respiratorios e intratorácicos"},
+					            {"laringe", "Laringe", "C30–C39 · Órganos respiratorios e intratorácicos"},
+					            {"traqueabronquiosypulmon", "Tráquea, bronquios y pulmón", "C30–C39 · Órganos respiratorios e intratorácicos"},
+					            {"otrosorganostoraxicos", "Otros órganos torácicos", "C30–C39 · Órganos respiratorios e intratorácicos"},
+					            {"hueso", "Hueso", "C40–C41 · Hueso y cartílago"},
+					            {"melanomadepiel", "Melanoma de piel", "C43–C44 · Piel"},
+					            {"otroscanceresdepiel", "Otros cánceres de piel", "C43–C44 · Piel"},
+					            {"mesotelioma", "Mesotelioma", "C45–C49 · Tejidos mesoteliales y blandos"},
+					            {"sarcomadekaposi", "Sarcoma de Kaposi", "C45–C49 · Tejidos mesoteliales y blandos"},
+					            {"tejidoconjuntivoyotrostejidosblandos", "Tejido conjuntivo y otros tejidos blandos", "C45–C49 · Tejidos mesoteliales y blandos"},
+					            {"mama", "Mama", "C50 · Mama"},
+					            {"vulva", "Vulva", "C51–C58 · Órganos genitales femeninos"},
+					            {"vagina", "Vagina", "C51–C58 · Órganos genitales femeninos"},
+					            {"cuerpouterino", "Cuerpo uterino", "C51–C58 · Órganos genitales femeninos"},
+					            {"otrosorganosgenitalesfemeninos", "Otros órganos genitales femeninos", "C51–C58 · Órganos genitales femeninos"},
+					            {"placenta", "Placenta", "C51–C58 · Órganos genitales femeninos"},
+					            {"pene", "Pene", "C60–C63 · Órganos genitales masculinos"},
+					            {"postata", "Próstata", "C60–C63 · Órganos genitales masculinos"},
+					            {"testiculo", "Testículo", "C60–C63 · Órganos genitales masculinos"},
+					            {"otrosorganosgenitalesmasculinos", "Otros órganos genitales masculinos", "C60–C63 · Órganos genitales masculinos"},
+					            {"rinon", "Riñón", "C64–C68 · Vías urinarias"},
+					            {"pelvisrenal", "Pelvis renal", "C64–C68 · Vías urinarias"},
+					            {"ureter", "Uréter", "C64–C68 · Vías urinarias"},
+					            {"vejiga", "Vejiga", "C64–C68 · Vías urinarias"},
+					            {"otrosorganosurinarios", "Otros órganos urinarios", "C64–C68 · Vías urinarias"},
+					            {"ojo", "Ojo", "C69–C72 · Ojo, encéfalo y sistema nervioso central"},
+					            {"encefaloysistemanerviosocentral", "Encéfalo y sistema nervioso central", "C69–C72 · Ojo, encéfalo y sistema nervioso central"},
+					            {"tiroides", "Tiroides", "C73–C75 · Tiroides y otras glándulas endocrinas"},
+					            {"glandulasuprarrenal", "Glándula suprarrenal", "C73–C75 · Tiroides y otras glándulas endocrinas"},
+					            {"glandulasendocrinas", "Glándulas endocrinas", "C73–C75 · Tiroides y otras glándulas endocrinas"},
+					            {"linfomashodgkin", "Linfoma de Hodgkin", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"linfomasnohodgkin", "Linfoma no Hodgkin", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"mielomamultipleytumoresmalignosdecelulasplasmaticas", "Mieloma múltiple y tumores de células plasmáticas", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"enfermedadesinmunoproliferativas", "Enfermedades inmunoproliferativas", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"leucemiasmieloides", "Leucemias mieloides", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"leucemiasnoespecificas", "Leucemias no especificadas", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"otrostiposdecancerynoespecificados", "Otros tipos de cáncer y no especificados", "Otros y no especificados"},
+					            {"glandulassalivales", "Glándulas salivales", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"faringenoespecificada", "Faringe no especificada", "C00–C14 · Labio, cavidad oral y faringe"},
+					            {"otrosorganostoracicos", "Otros órganos torácicos", "C30–C39 · Órganos respiratorios e intratorácicos"},
+					            {"prostata", "Próstata", "C60–C63 · Órganos genitales masculinos"},
+					            {"linfomadehodgkin", "Linfoma de Hodgkin", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"linfomanohodgkin", "Linfoma no Hodgkin", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"mielomamultipleytumoresdecelulasplasmaticas", "Mieloma múltiple y tumores de células plasmáticas", "C81–C96 · Tejido linfático y hematopoyético"},
+					            {"leucemiasnoespecificadas", "Leucemias no especificadas", "C81–C96 · Tejido linfático y hematopoyético"}
+					        }
+					    ),
+					    Presentes = Table.Group(
+					        Base, {"ClaveTipo"}, {{"NombreFuente", each List.Min([TipoFuente]), type text}}
+					    ),
+					    Cruce = Table.NestedJoin(
+					        Presentes, {"ClaveTipo"}, Referencia, {"ClaveTipo"}, "Ref", JoinKind.LeftOuter
+					    ),
+					    Expandida = Table.ExpandTableColumn(Cruce, "Ref", {"Tipo de cáncer", "Grupo CIE-10"}),
+					    Resultado = Table.FromRecords(
+					        Table.TransformRows(
+					            Expandida,
+					            (r) => [
+					                ClaveTipo = r[ClaveTipo],
+					                #"Tipo de cáncer" = Record.Field(r, "Tipo de cáncer") ?? r[NombreFuente],
+					                #"Grupo CIE-10" = Record.Field(r, "Grupo CIE-10") ?? "Sin clasificar",
+					                NombreFuente = r[NombreFuente]
+					            ]
+					        ),
+					        type table [ClaveTipo = text, #"Tipo de cáncer" = text, #"Grupo CIE-10" = text, NombreFuente = text]
+					    ),
+					    Ordenada = Table.Sort(Resultado, {{"Tipo de cáncer", Order.Ascending}})
+					in
+					    Ordenada
+
+	table Tasas
+
+		/// Tasa cruda de mortalidad por 100.000 personas-año. Con un territorio, un tipo de cáncer y un año devuelve el valor publicado por el INC; con varios, su promedio simple.
+		measure 'Tasa cruda' = AVERAGE ( Tasas[Tasa] )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Mediana de la tasa entre los territorios visibles. Con un solo territorio coincide con su tasa.
+		measure 'Tasa mediana' =
+				MEDIANX (
+				    VALUES ( Departamentos[ClaveTerritorio] ),
+				    CALCULATE ( AVERAGE ( Tasas[Tasa] ) )
+				)
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Último año del rango seleccionado.
+		measure 'Año final' = MAX ( Tasas[Año] )
+			formatString: 0
+			displayFolder: Tasas
+
+		/// Primer año del rango seleccionado.
+		measure 'Año inicial' = MIN ( Tasas[Año] )
+			formatString: 0
+			displayFolder: Tasas
+
+		/// Tasa mediana en el último año del rango.
+		measure 'Tasa año final' =
+				VAR _anio = [Año final]
+				RETURN
+				    CALCULATE ( [Tasa mediana], Tasas[Año] = _anio )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Tasa mediana en el primer año del rango.
+		measure 'Tasa año inicial' =
+				VAR _anio = [Año inicial]
+				RETURN
+				    CALCULATE ( [Tasa mediana], Tasas[Año] = _anio )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Diferencia entre la tasa del último y la del primer año del rango, en muertes por 100.000.
+		measure 'Cambio absoluto' = [Tasa año final] - [Tasa año inicial]
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Cambio relativo entre el primer y el último año del rango.
+		measure 'Cambio %' = DIVIDE ( [Cambio absoluto], [Tasa año inicial] )
+			formatString: 0.0 %;-0.0 %;0.0 %
+			displayFolder: Tasas
+
+		/// Tasa más alta entre los territorios visibles.
+		measure 'Tasa máxima' =
+				VAR _anio = [Año final]
+				RETURN
+				    MAXX (
+				        VALUES ( Departamentos[ClaveTerritorio] ),
+				        CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+				    )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Tasa más baja entre los territorios visibles.
+		measure 'Tasa mínima' =
+				VAR _anio = [Año final]
+				RETURN
+				    MINX (
+				        VALUES ( Departamentos[ClaveTerritorio] ),
+				        CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+				    )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Nombre del territorio con la tasa más alta (si hay empate, los lista).
+		measure 'Territorio con mayor tasa' =
+				VAR _anio = [Año final]
+				VAR _tabla =
+				    ADDCOLUMNS (
+				        VALUES ( Departamentos[Departamento] ),
+				        "@tasa", CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+				    )
+				VAR _primero = TOPN ( 1, FILTER ( _tabla, NOT ISBLANK ( [@tasa] ) ), [@tasa], DESC )
+				RETURN
+				    CONCATENATEX ( _primero, Departamentos[Departamento], ", " )
+			displayFolder: Tasas
+
+		/// Brecha territorial: diferencia entre el percentil 90 y el percentil 10 de las tasas. Resume la desigualdad sin depender de los dos extremos.
+		measure 'Brecha P90-P10' =
+				VAR _anio = [Año final]
+				VAR _tabla =
+				    FILTER (
+				        ADDCOLUMNS (
+				            VALUES ( Departamentos[ClaveTerritorio] ),
+				            "@tasa", CALCULATE ( AVERAGE ( Tasas[Tasa] ), Tasas[Año] = _anio )
+				        ),
+				        NOT ISBLANK ( [@tasa] )
+				    )
+				RETURN
+				    IF (
+				        COUNTROWS ( _tabla ) >= 5,
+				        PERCENTILEX.INC ( _tabla, [@tasa], 0.9 ) - PERCENTILEX.INC ( _tabla, [@tasa], 0.1 )
+				    )
+			formatString: 0.0
+			displayFolder: Tasas
+
+		/// Puesto del territorio según su tasa en el último año (1 = la más alta).
+		measure 'Puesto' =
+				IF (
+				    HASONEVALUE ( Departamentos[Departamento] ),
+				    RANKX ( ALLSELECTED ( Departamentos ), [Tasa año final], , DESC, DENSE )
+				)
+			formatString: 0
+			displayFolder: Tasas
+
+		/// Título de la página según el tipo de cáncer y el rango de años elegidos.
+		measure 'Título' =
+				"Mortalidad por cáncer en Colombia · "
+				    & SELECTEDVALUE ( TiposCancer[Tipo de cáncer], "varios tipos" )
+				    & " · " & [Año inicial] & "–" & [Año final]
+			displayFolder: Tasas
+
+		/// De cuándo es cada eslabón: la fuente, la copia del servidor y el modelo.
+		measure 'Nota de trazabilidad' =
+				"Fuente: INC en datos.gov.co, versión del "
+				    & FORMAT ( MAX ( Trazabilidad[FuenteActualizada] ), "dd/MM/yyyy" )
+				    & " · Servidor verificado el "
+				    & FORMAT ( MAX ( Trazabilidad[ServidorVerificado] ), "dd/MM/yyyy HH:mm" )
+				    & " · Modelo actualizado el "
+				    & FORMAT ( MAX ( Trazabilidad[ModeloActualizado] ), "dd/MM/yyyy HH:mm" )
+				    & " (hora de Colombia)"
+			displayFolder: Tasas
+
+		/// Filas cargadas en la tabla de hechos.
+		measure 'QA Filas cargadas' = COUNTROWS ( ALL ( Tasas ) )
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Filas que el servidor calculó que debían quedar después del ETL (viene de metadatos.json).
+		measure 'QA Filas esperadas' = MAX ( Trazabilidad[FilasEsperadas] )
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Territorios en el modelo (deben ser 33).
+		measure 'QA Territorios' = COUNTROWS ( ALL ( Departamentos ) )
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Tipos de cáncer en el modelo (deben ser 55).
+		measure 'QA Tipos de cáncer' = COUNTROWS ( ALL ( TiposCancer ) )
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Años en el modelo (deben ser 23).
+		measure 'QA Años' = COUNTROWS ( ALL ( Tasas[Año] ) )
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Celdas que la fuente dejó vacías (deben ser 13, todas de 2019).
+		measure 'QA Celdas sin dato' = [QA Territorios] * [QA Tipos de cáncer] * [QA Años] - [QA Filas cargadas]
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Territorios o tipos de cáncer que no encontraron pareja en las tablas de referencia (debe ser 0).
+		measure 'QA Sin clasificar' =
+				COUNTROWS ( FILTER ( ALL ( Departamentos ), Departamentos[Región] = "Sin clasificar" ) )
+				    + COUNTROWS ( FILTER ( ALL ( TiposCancer ), TiposCancer[Grupo CIE-10] = "Sin clasificar" ) )
+				    + 0
+			formatString: 0
+			displayFolder: Control de calidad
+
+		/// Veredicto de la carga en una frase.
+		measure 'QA Estado de la carga' =
+				IF (
+				    [QA Filas cargadas] = [QA Filas esperadas] && [QA Sin clasificar] = 0,
+				    "Carga completa: " & FORMAT ( [QA Filas cargadas], "#,0" )
+				        & " filas, las mismas que calculó el servidor",
+				    "Revisar: hay " & FORMAT ( [QA Filas cargadas], "#,0" ) & " filas cargadas, "
+				        & FORMAT ( [QA Filas esperadas], "#,0" ) & " esperadas y "
+				        & [QA Sin clasificar] & " elementos sin clasificar"
+				)
+			displayFolder: Control de calidad
+
+		column ClaveTerritorio
+			dataType: string
+			isHidden
+			summarizeBy: none
+			sourceColumn: ClaveTerritorio
+
+		column ClaveTipo
+			dataType: string
+			isHidden
+			summarizeBy: none
+			sourceColumn: ClaveTipo
+
+		column Año
+			dataType: int64
+			formatString: 0
+			summarizeBy: none
+			sourceColumn: Año
+
+		column Tasa
+			dataType: double
+			isHidden
+			summarizeBy: average
+			sourceColumn: Tasa
+
+		partition Tasas = m
+			mode: import
+			source =
+					let
+					    // ── TRANSFORMACIÓN ───────────────────────────────────────────────────────────────────────
+					    // De formato ancho (un año por columna) a formato largo (una fila por territorio, tipo de
+					    // cáncer y año). Se usa "anular dinamización de OTRAS columnas": si el INC agrega 2020 o más
+					    // años, entran solos sin tocar la consulta.
+					    SoloClaves = Table.RemoveColumns(Base, {"TipoFuente", "TerritorioFuente"}),
+					    Largo = Table.UnpivotOtherColumns(SoloClaves, {"ClaveTerritorio", "ClaveTipo"}, "AñoTexto", "TasaTexto"),
+					    // Tipos de datos. El año sale del título de la columna. La tasa se convierte con cultura
+					    // en-US porque el archivo usa punto decimal: con la configuración regional de Colombia,
+					    // la detección automática leería 14.6 como 146.
+					    ConAño = Table.AddColumn(
+					        Largo, "Año", each try Int64.From(Text.Select([AñoTexto], {"0".."9"})) otherwise null, Int64.Type
+					    ),
+					    ConTasa = Table.AddColumn(
+					        ConAño, "Tasa", each try Number.FromText(Text.Trim([TasaTexto]), "en-US") otherwise null, type number
+					    ),
+					    // Validación: solo quedan años plausibles y tasas numéricas no negativas. Aquí se descartan
+					    // las 13 celdas sin dato de 2019 (orofaringe y nasofaringe en territorios pequeños).
+					    Validas = Table.SelectRows(
+					        ConTasa,
+					        each [Año] <> null and [Año] >= 1900 and [Año] <= 2100 and [Tasa] <> null and [Tasa] >= 0
+					    ),
+					    Resultado = Table.SelectColumns(Validas, {"ClaveTerritorio", "ClaveTipo", "Año", "Tasa"})
+					in
+					    Resultado
+
+	table Trazabilidad
+
+		column FuenteActualizada
+			dataType: dateTime
+			formatString: General Date
+			summarizeBy: none
+			sourceColumn: FuenteActualizada
+
+		column ServidorVerificado
+			dataType: dateTime
+			formatString: General Date
+			summarizeBy: none
+			sourceColumn: ServidorVerificado
+
+		column ModeloActualizado
+			dataType: dateTime
+			formatString: General Date
+			summarizeBy: none
+			sourceColumn: ModeloActualizado
+
+		column FilasEsperadas
+			dataType: int64
+			formatString: 0
+			summarizeBy: none
+			sourceColumn: FilasEsperadas
+
+		column HuellaArchivo
+			dataType: string
+			summarizeBy: none
+			sourceColumn: HuellaArchivo
+
+		partition Trazabilidad = m
+			mode: import
+			source =
+					let
+					    // Segundo origen, en otro formato (JSON): la ficha que el servidor escribe en cada
+					    // sincronización con datos.gov.co. Permite mostrar en el tablero de cuándo es cada cosa
+					    // y comprobar que Power BI cargó tantas filas como el servidor calculó.
+					    Ficha = Json.Document(Web.Contents(UrlServidor, [RelativePath = "datos/metadatos.json"]), 65001),
+					    // Las fechas vienen en UTC (formato ISO 8601) y se pasan a hora de Colombia (UTC-5).
+					    fxHoraColombia = (t as nullable text) as nullable datetime =>
+					        if t = null then null
+					        else DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.FromText(t), -5)),
+					    Tabla = #table(
+					        type table [
+					            FuenteActualizada = nullable datetime,
+					            ServidorVerificado = nullable datetime,
+					            ModeloActualizado = datetime,
+					            FilasEsperadas = Int64.Type,
+					            HuellaArchivo = text
+					        ],
+					        {
+					            {
+					                fxHoraColombia(Ficha[conjunto][datos_actualizados]?),
+					                fxHoraColombia(Ficha[sincronizacion][ultima_verificacion]?),
+					                DateTimeZone.RemoveZone(DateTimeZone.SwitchZone(DateTimeZone.UtcNow(), -5)),
+					                Int64.From(Ficha[archivo][filas_esperadas_tras_etl]),
+					                Text.From(Ficha[archivo][sha256])
+					            }
+					        }
+					    )
+					in
+					    Tabla
+
+	relationship Tasas_Departamentos
+		fromColumn: Tasas.ClaveTerritorio
+		toColumn: Departamentos.ClaveTerritorio
+
+	relationship Tasas_TiposCancer
+		fromColumn: Tasas.ClaveTipo
+		toColumn: TiposCancer.ClaveTipo
