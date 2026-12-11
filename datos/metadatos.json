@@ -32,7 +32,7 @@
     "filas_esperadas_tras_etl": 41732
   },
   "sincronizacion": {
-    "ultima_verificacion": "2026-12-10T02:59:44Z",
+    "ultima_verificacion": "2026-12-11T15:04:35Z",
     "ultimo_cambio_detectado": "2026-11-28T15:27:37Z",
     "resultado": "sin cambios",
     "frecuencia": "cada 6 horas (GitHub Actions)"
